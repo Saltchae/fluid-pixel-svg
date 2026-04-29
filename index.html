@@ -1,0 +1,440 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<title>Fluid Pixel SVG</title>
+<style>
+  :root {
+    --bg: #000;
+    --panel: #0a0a0a;
+    --text: #ededed;
+    --muted: #767676;
+    --accent: #0066cc;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; }
+  .layout { display: grid; grid-template-columns: 1fr 260px; min-height: 100vh; }
+  .stage { position: relative; display: flex; align-items: center; justify-content: center;
+    padding: 24px; }
+  svg.canvas { width: 100%; height: 100%; max-width: 88vh; max-height: 88vh;
+    display: block; cursor: crosshair; user-select: none; touch-action: none;
+    border-radius: 4px; }
+  .hint { position: absolute; top: 16px; left: 24px; color: #767676;
+    font-size: 11px; letter-spacing: 0.02em; pointer-events: none; }
+  aside { background: var(--panel); border-left: 1px solid #161616;
+    padding: 16px 14px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+  .field { display: flex; flex-direction: column; gap: 2px; }
+  .field label { font-size: 11px; color: #c4c4c4; display: flex; justify-content: space-between;
+    align-items: center; line-height: 1.3; }
+  .field label span.val { color: #ededed; font-variant-numeric: tabular-nums; font-size: 10px; }
+  .field input[type=range] { width: 100%; accent-color: var(--accent); height: 12px; margin: 0; }
+  .field input[type=color] { width: 28px; height: 18px; padding: 0; border: 1px solid #1f1f1f;
+    border-radius: 3px; background: transparent; cursor: pointer; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .check { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #c4c4c4; }
+  .check input { accent-color: var(--accent); }
+  button {
+    background: var(--accent); color: #fff; border: none; border-radius: 4px;
+    padding: 6px 10px; font-size: 11px; font-weight: 500; cursor: pointer;
+    transition: filter 0.15s; letter-spacing: 0.02em;
+  }
+  button:hover { filter: brightness(1.15); }
+  button.ghost { background: transparent; color: #c4c4c4; border: 1px solid #1f1f1f; }
+  .divider { height: 1px; background: #161616; margin: 4px 0; }
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+    background: var(--accent); color: #fff; padding: 10px 18px; border-radius: 6px;
+    font-size: 13px; opacity: 0; transition: opacity 0.2s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+  .section-label { font-size: 9px; color: var(--muted); letter-spacing: 0.1em;
+    text-transform: uppercase; margin-top: 6px; font-weight: 500; }
+</style>
+</head>
+<body>
+<div class="layout">
+  <main class="stage">
+    <div class="hint">클릭/드래그 → 픽셀 그리기 · 채워진 셀 클릭 시작 → 지우기</div>
+    <svg id="canvas" class="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
+  </main>
+  <aside>
+    <div class="section-label">격자</div>
+    <div class="row">
+      <div class="field">
+        <label>가로 <span class="val" id="v-cols">16</span></label>
+        <input type="range" id="cols" min="4" max="48" step="1" value="16" />
+      </div>
+      <div class="field">
+        <label>세로 <span class="val" id="v-rows">16</span></label>
+        <input type="range" id="rows" min="4" max="48" step="1" value="16" />
+      </div>
+    </div>
+
+    <div class="section-label">픽셀 형태</div>
+    <div class="field">
+      <label>볼록 라운드 <span class="val" id="v-radius">0.50</span></label>
+      <input type="range" id="radius" min="0" max="0.5" step="0.02" value="0.5" />
+    </div>
+    <div class="field">
+      <label>Fluid 강도 (오목) <span class="val" id="v-fluid">1.00</span></label>
+      <input type="range" id="fluid" min="0" max="1" step="0.05" value="1.0" />
+    </div>
+
+    <div class="section-label">스타일</div>
+    <div class="row">
+      <div class="field">
+        <label>채우기 <input type="color" id="fillColor" value="#ededed" /></label>
+      </div>
+      <div class="field">
+        <label>배경 <input type="color" id="bgColor" value="#000000" /></label>
+      </div>
+    </div>
+    <label class="check"><input type="checkbox" id="showGrid" checked /> 격자 라인 보기</label>
+    <label class="check"><input type="checkbox" id="exportBg" /> 배경 SVG에 포함</label>
+
+    <div class="divider"></div>
+
+    <button id="copy">SVG 복사</button>
+    <button id="download" class="ghost">SVG 다운로드</button>
+    <div class="row">
+      <button id="preset" class="ghost">샘플</button>
+      <button id="clear" class="ghost">지우기</button>
+    </div>
+  </aside>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const canvas = $('canvas');
+
+const state = {
+  cols: 16, rows: 16,
+  radiusFrac: 0.5, fluid: 1.0,
+  fillColor: '#ededed', bgColor: '#000000',
+  showGrid: true, exportBg: false,
+};
+
+const CELL = 28; // pixel per cell in viewBox
+
+let grid = [];
+
+function makeGrid(cols, rows) {
+  const g = [];
+  for (let r = 0; r < rows; r++) {
+    g.push(new Array(cols).fill(false));
+    if (grid[r]) {
+      for (let c = 0; c < Math.min(cols, grid[r].length); c++) g[r][c] = grid[r][c];
+    }
+  }
+  grid = g;
+}
+
+function get(c, r) {
+  if (c < 0 || c >= state.cols || r < 0 || r >= state.rows) return false;
+  return grid[r][c];
+}
+
+function loadSample() {
+  // Fluid blob sample — drop, merging stream, L-bend
+  const s = [
+    "................",
+    "................",
+    "....##..........",
+    "...####....##...",
+    "...####...####..",
+    "....##....####..",
+    "...........##...",
+    "................",
+    "..####..........",
+    "..####..........",
+    "..####..####....",
+    "..####..####....",
+    "..####..####....",
+    "........####....",
+    "........####....",
+    "................",
+  ];
+  for (let r = 0; r < state.rows; r++) {
+    for (let c = 0; c < state.cols; c++) {
+      grid[r][c] = !!(s[r] && s[r][c] === '#');
+    }
+  }
+}
+
+// --- Outline extraction ---
+function buildOutlines() {
+  const cols = state.cols, rows = state.rows;
+  const edges = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      if (!get(c, r)) continue;
+      if (!get(c, r - 1)) edges.push([c, r, c + 1, r]);
+      if (!get(c + 1, r)) edges.push([c + 1, r, c + 1, r + 1]);
+      if (!get(c, r + 1)) edges.push([c + 1, r + 1, c, r + 1]);
+      if (!get(c - 1, r)) edges.push([c, r + 1, c, r]);
+    }
+  }
+  const startMap = new Map();
+  for (let i = 0; i < edges.length; i++) {
+    const k = edges[i][0] + ',' + edges[i][1];
+    if (!startMap.has(k)) startMap.set(k, []);
+    startMap.get(k).push(i);
+  }
+  const polygons = [];
+  const used = new Set();
+  for (let i = 0; i < edges.length; i++) {
+    if (used.has(i)) continue;
+    const polygon = [];
+    let cur = i;
+    while (!used.has(cur)) {
+      used.add(cur);
+      const e = edges[cur];
+      polygon.push([e[0], e[1]]);
+      const k = e[2] + ',' + e[3];
+      const cands = startMap.get(k) || [];
+      let next = -1;
+      for (const j of cands) { if (!used.has(j)) { next = j; break; } }
+      if (next < 0) break;
+      cur = next;
+    }
+    if (polygon.length >= 3) polygons.push(polygon);
+  }
+  return polygons;
+}
+
+function cornerType(c, r) {
+  const nw = get(c - 1, r - 1) ? 1 : 0;
+  const ne = get(c, r - 1) ? 1 : 0;
+  const sw = get(c - 1, r) ? 1 : 0;
+  const se = get(c, r) ? 1 : 0;
+  const count = nw + ne + sw + se;
+  if (count === 1) return 'convex';
+  if (count === 3) return 'concave';
+  if (count === 2) {
+    if ((nw && ne) || (sw && se) || (nw && sw) || (ne && se)) return 'straight';
+    return 'pinch';
+  }
+  return 'none';
+}
+
+function pathFromPolygon(poly, R, fluidF) {
+  const n = poly.length;
+  const concaveR = R * fluidF;
+  const info = poly.map((v, i) => {
+    const prev = poly[(i - 1 + n) % n];
+    const next = poly[(i + 1) % n];
+    return {
+      v,
+      inDir: [v[0] - prev[0], v[1] - prev[1]],
+      outDir: [next[0] - v[0], next[1] - v[1]],
+      ct: cornerType(v[0], v[1]),
+    };
+  });
+  const radii = info.map(({ ct }) => {
+    if (ct === 'convex' || ct === 'pinch') return R;
+    if (ct === 'concave') return concaveR;
+    return 0;
+  });
+  let startIdx = 0;
+  while (startIdx < n && info[startIdx].ct === 'straight') startIdx++;
+  if (startIdx === n) startIdx = 0;
+  const px = i => info[i].v[0] * CELL;
+  const py = i => info[i].v[1] * CELL;
+  const i0 = startIdx;
+  const r0 = radii[i0];
+  const inD0 = info[i0].inDir;
+  let d = `M${(px(i0) - r0 * inD0[0]).toFixed(2)} ${(py(i0) - r0 * inD0[1]).toFixed(2)}`;
+  for (let k = 0; k < n; k++) {
+    const i = (i0 + k) % n;
+    const r_i = radii[i];
+    const outD = info[i].outDir;
+    const ct = info[i].ct;
+    if (r_i > 0) {
+      const aex = px(i) + r_i * outD[0];
+      const aey = py(i) + r_i * outD[1];
+      const sweep = (ct === 'convex' || ct === 'pinch') ? 1 : 0;
+      d += ` A${r_i.toFixed(2)} ${r_i.toFixed(2)} 0 0 ${sweep} ${aex.toFixed(2)} ${aey.toFixed(2)}`;
+    }
+    const ni = (i + 1) % n;
+    const r_next = radii[ni];
+    const inDn = info[ni].inDir;
+    const lex = px(ni) - r_next * inDn[0];
+    const ley = py(ni) - r_next * inDn[1];
+    d += ` L${lex.toFixed(2)} ${ley.toFixed(2)}`;
+  }
+  d += ' Z';
+  return d;
+}
+
+function buildPathD() {
+  const R = state.radiusFrac * CELL;
+  const polys = buildOutlines();
+  let d = '';
+  for (const p of polys) d += pathFromPolygon(p, R, state.fluid) + ' ';
+  return d.trim();
+}
+
+function gridLinesMarkup(W, H) {
+  let s = `<g stroke="#262626" stroke-width="1" shape-rendering="crispEdges">`;
+  for (let c = 0; c <= state.cols; c++) {
+    s += `<line x1="${c * CELL}" y1="0" x2="${c * CELL}" y2="${H}"/>`;
+  }
+  for (let r = 0; r <= state.rows; r++) {
+    s += `<line x1="0" y1="${r * CELL}" x2="${W}" y2="${r * CELL}"/>`;
+  }
+  return s + `</g>`;
+}
+
+function render() {
+  const W = state.cols * CELL;
+  const H = state.rows * CELL;
+  const d = buildPathD();
+  let html = `<rect x="0" y="0" width="${W}" height="${H}" fill="${state.bgColor}"/>`;
+  if (state.showGrid) html += gridLinesMarkup(W, H);
+  if (d) html += `<path d="${d}" fill="${state.fillColor}" fill-rule="evenodd"/>`;
+  canvas.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  canvas.innerHTML = html;
+}
+
+function buildExportSVG() {
+  const W = state.cols * CELL;
+  const H = state.rows * CELL;
+  const d = buildPathD();
+  let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">`;
+  if (state.exportBg) s += `<rect x="0" y="0" width="${W}" height="${H}" fill="${state.bgColor}"/>`;
+  if (d) s += `<path d="${d}" fill="${state.fillColor}" fill-rule="evenodd"/>`;
+  s += `</svg>`;
+  return s;
+}
+
+// --- Drawing interaction ---
+let drawing = false;
+let drawValue = true;
+let lastCell = { c: -1, r: -1 };
+
+function mouseToCell(e) {
+  const rect = canvas.getBoundingClientRect();
+  const x = ((e.clientX - rect.left) / rect.width) * state.cols;
+  const y = ((e.clientY - rect.top) / rect.height) * state.rows;
+  const c = Math.floor(x), r = Math.floor(y);
+  if (c < 0 || c >= state.cols || r < 0 || r >= state.rows) return { c: -1, r: -1 };
+  return { c, r };
+}
+
+function lineCells(c0, r0, c1, r1) {
+  // Bresenham-ish for smooth dragging
+  const cells = [];
+  let x = c0, y = r0;
+  const dx = Math.abs(c1 - c0), dy = Math.abs(r1 - r0);
+  const sx = c0 < c1 ? 1 : -1, sy = r0 < r1 ? 1 : -1;
+  let err = dx - dy;
+  while (true) {
+    cells.push([x, y]);
+    if (x === c1 && y === r1) break;
+    const e2 = err * 2;
+    if (e2 > -dy) { err -= dy; x += sx; }
+    if (e2 < dx) { err += dx; y += sy; }
+  }
+  return cells;
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  const { c, r } = mouseToCell(e);
+  if (c < 0) return;
+  drawing = true;
+  canvas.setPointerCapture(e.pointerId);
+  drawValue = !grid[r][c];
+  grid[r][c] = drawValue;
+  lastCell = { c, r };
+  render();
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  if (!drawing) return;
+  const { c, r } = mouseToCell(e);
+  if (c < 0) return;
+  if (c === lastCell.c && r === lastCell.r) return;
+  let changed = false;
+  for (const [cx, cy] of lineCells(lastCell.c, lastCell.r, c, r)) {
+    if (grid[cy] && grid[cy][cx] !== drawValue) {
+      grid[cy][cx] = drawValue;
+      changed = true;
+    }
+  }
+  lastCell = { c, r };
+  if (changed) render();
+});
+
+canvas.addEventListener('pointerup', (e) => {
+  drawing = false;
+  try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+});
+canvas.addEventListener('pointercancel', () => { drawing = false; });
+
+// --- Controls ---
+function readControls() {
+  const newCols = +$('cols').value;
+  const newRows = +$('rows').value;
+  if (newCols !== state.cols || newRows !== state.rows) {
+    state.cols = newCols;
+    state.rows = newRows;
+    makeGrid(newCols, newRows);
+  }
+  state.radiusFrac = +$('radius').value;
+  state.fluid = +$('fluid').value;
+  state.fillColor = $('fillColor').value;
+  state.bgColor = $('bgColor').value;
+  state.showGrid = $('showGrid').checked;
+  state.exportBg = $('exportBg').checked;
+  $('v-cols').textContent = state.cols;
+  $('v-rows').textContent = state.rows;
+  $('v-radius').textContent = state.radiusFrac.toFixed(2);
+  $('v-fluid').textContent = state.fluid.toFixed(2);
+}
+
+['cols', 'rows', 'radius', 'fluid', 'fillColor', 'bgColor'].forEach(id => {
+  $(id).addEventListener('input', () => { readControls(); render(); });
+});
+$('showGrid').addEventListener('change', () => { readControls(); render(); });
+$('exportBg').addEventListener('change', () => { readControls(); });
+
+$('clear').addEventListener('click', () => {
+  for (let r = 0; r < state.rows; r++)
+    for (let c = 0; c < state.cols; c++) grid[r][c] = false;
+  render();
+});
+$('preset').addEventListener('click', () => { loadSample(); render(); });
+
+$('copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(buildExportSVG());
+    showToast('SVG 복사됨 — 피그마에 Cmd+V');
+  } catch (e) { showToast('복사 실패'); console.error(e); }
+});
+
+$('download').addEventListener('click', () => {
+  const svg = buildExportSVG();
+  const blob = new Blob([svg], { type: 'image/svg+xml' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'fluid-pixel.svg'; a.click();
+  URL.revokeObjectURL(url);
+  showToast('SVG 다운로드');
+});
+
+function showToast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 1200);
+}
+
+// Init
+makeGrid(state.cols, state.rows);
+loadSample();
+readControls();
+render();
+</script>
+</body>
+</html>
